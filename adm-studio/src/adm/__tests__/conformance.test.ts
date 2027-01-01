@@ -1204,6 +1204,7 @@ describe('ADM 1.0 Independent Conformance Suite (adm-studio)', () => {
           version: STUDIO_VERSION,
           language: 'TypeScript',
           runtime: `Node.js ${process.version}`,
+          ...(process.env.ADM_IMPLEMENTATION_COMMIT ? { commit: process.env.ADM_IMPLEMENTATION_COMMIT } : {}),
         },
         admVersion: '1.0',
         generatedAt: new Date().toISOString(),
