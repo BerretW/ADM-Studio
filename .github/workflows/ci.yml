@@ -23,11 +23,48 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: adm-studio/package-lock.json
+      - name: Install reference SDK test dependencies
+        run: python -m pip install numpy zstandard
       - name: Test independent Studio implementation
+        env:
+          ADM_CONFORMANCE_REPORT_OUT: ${{ runner.temp }}/adm-interop/conformance-report.json
+          ADM_IMPLEMENTATION_COMMIT: ${{ github.sha }}
         working-directory: .workspace/adm-studio
         run: |
           npm ci
           npm test
+          npm run test:interop
           npm run test:renderer
           npm run lint
           npm run build
+      - name: Verify and collect interoperability evidence
+        env:
+          EVIDENCE: ${{ runner.temp }}/adm-interop
+        shell: bash
+        run: |
+          python .workspace/adm-standard/tools/verify_conformance_report.py "$EVIDENCE/conformance-report.json"
+          python .workspace/adm-standard/tools/export_conformance_bundle.py --out "$EVIDENCE/conformance-bundle.json"
+          cp ADM_REVISION "$EVIDENCE/ADM_REVISION"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          evidence = Path(os.environ["EVIDENCE"])
+          report = json.loads((evidence / "conformance-report.json").read_text())
+          manifest = json.loads((evidence / "conformance-bundle.json").read_text())
+          required = {
+              "expectations/terrain_control_maps_v1.json",
+              "expectations/terrain_macro_color_v1.json",
+              "expectations/terrain_macro_normal_v1.json",
+          }
+          reported = {e["path"] for e in report["expectations"] if e["passed"] and e["casesPassed"] > 0}
+          if not required <= reported:
+              raise SystemExit("Required numerical evidence missing: " + ", ".join(sorted(required - reported)))
+          if report["implementation"].get("commit") != os.environ["GITHUB_SHA"]:
+              raise SystemExit("Implementation revision does not match CI checkout")
+          print(f"Numerical evidence: {len(reported)}/{len(manifest['expectations'])} expectation files (partial coverage is not certification)")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: studio-interop-evidence
+          path: ${{ runner.temp }}/adm-interop
+          if-no-files-found: error
