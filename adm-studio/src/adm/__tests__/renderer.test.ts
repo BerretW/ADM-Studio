@@ -5842,11 +5842,11 @@ describe('Material shader WebGL sampling', () => {
       camera.position.set(0, 0, 2);
       camera.lookAt(0, 0, 0);
 
-      const renderMaterial = (material: unknown, color1Val = [1, 1, 1, 1], withBackdrop = false, fullFrame = false) => {
+      const renderMaterial = (material: unknown, color1Val = [1, 1, 1, 1], withBackdrop = false, fullFrame = false, keyLight: [number, number, number] = [0.5, 0.8, 1.5]) => {
         const scene = new THREE.Scene();
         scene.background = new THREE.Color(0.05, 0.05, 0.05);
         const dirLight = new THREE.DirectionalLight(0xffffff, 2.2);
-        dirLight.position.set(0.5, 0.8, 1.5);
+        dirLight.position.set(...keyLight);
         scene.add(dirLight);
         scene.add(new THREE.AmbientLight(0xffffff, 0.35));
         if (withBackdrop) {
@@ -6016,16 +6016,22 @@ describe('Material shader WebGL sampling', () => {
           waterResources: { time: 0.0, depthMeters: 0.2 },
         });
         const pxWaterShallow = renderMaterial(waterShallow.material);
-        const frameWaterShallow = renderMaterial(waterShallow.material, undefined, false, true);
+        // Water body color is depth-driven. Illuminate the surface near the
+        // mirror direction so animated normals affect a visible specular lobe.
+        // Keep the original off-axis lighting for all other material checks.
+        const renderWaterFrame = () => renderMaterial(waterShallow.material, undefined, false, true, [0, 0, 1.5]);
+        const frameWaterShallow = renderWaterFrame();
         pbr.updateAdmWaterRuntimeResources(waterShallow.material, { time: 0.0, depthMeters: 12.0 });
         const pxWaterDeep = renderMaterial(waterShallow.material);
         pbr.updateAdmWaterRuntimeResources(waterShallow.material, { time: 2.5, depthMeters: 0.2 });
-        const frameWaterFlow = renderMaterial(waterShallow.material, undefined, false, true);
+        const frameWaterFlow = renderWaterFrame();
+        pbr.updateAdmWaterRuntimeResources(waterShallow.material, { time: 0.0, depthMeters: 0.2 });
+        const frameWaterReset = renderWaterFrame();
         pbr.applyAdmPbrMaterialSystemAnimation(waterShallow.material, waterAdmMat, [{
           target: { kind: 'materialSystemParameter', materialId: 'w', scope: 'feature', familyId: 'adm.family.water', familyVersion: '1.0.0', featureId: 'adm.feature.water_flow', featureVersion: '1.0.0', instanceId: 'flow', parameterId: 'speed' },
           value: 0,
         }], waterShallow.textureMaps, true, { waterResources: { time: 2.5, depthMeters: 0.2 } });
-        const frameWaterNoFlow = renderMaterial(waterShallow.material, undefined, false, true);
+        const frameWaterNoFlow = renderWaterFrame();
         const waterNoDepth = pbr.buildAdmPbrMaterial(waterAdmMat, doc, decodedImages);
         const pxWaterNoDepth = renderMaterial(waterNoDepth.material);
         pbr.applyAdmPbrMaterialSystemAnimation(waterNoDepth.material, waterAdmMat, [{
@@ -6130,7 +6136,7 @@ describe('Material shader WebGL sampling', () => {
           pxFiberH, pxFiberV, pxFur,
           pxWaterShallow, pxWaterDeep, pxWaterFoam,
           pxWaterNoDepth, pxWaterNoDepthFoam,
-          frameWaterShallow, frameWaterFlow, frameWaterNoFlow,
+          frameWaterShallow, frameWaterFlow, frameWaterReset, frameWaterNoFlow,
           pxDispA, pxDispB, pxDispAFallback, pxDispBStillGreen, pxDispBDisabled,
           dispBAuthoredEnabled,
           dispASourceAfterUnregister: dispA.material.userData.admInteractiveSource,
@@ -6168,6 +6174,8 @@ describe('Material shader WebGL sampling', () => {
     assert.ok(diff(result.pxWaterFoam, result.pxWaterShallow) > 25, 'Water shoreline foam brightens surface');
     assert.ok(diff(result.pxWaterNoDepth, result.pxWaterNoDepthFoam) <= 1,
       'Without scene depth or an authored mask, shoreline foam is omitted');
+    assert.deepEqual(result.frameWaterReset, result.frameWaterShallow,
+      'Resetting water time and depth restores the original rendered frame');
     const changedWaterChannels = result.frameWaterFlow.filter(
       (value, index) => index % 4 !== 3 && Math.abs(value - result.frameWaterShallow[index]) > 1
     ).length;
